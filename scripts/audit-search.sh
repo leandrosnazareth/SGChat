@@ -20,14 +20,15 @@
 # Quem audita também é auditado (Fase 9): antes de consultar, a busca é gravada na trilha de
 # acesso (banco audit) como SEARCH_CONVERSATIONS — ou VIEW_CONVERSATION com --show — com
 # channel=cli, o usuário do sistema operacional e os filtros. Sem gravar, não consulta.
-# Auditores usam o portal de auditoria (http://localhost:3090); este script é de operação.
+# Auditores usam o portal de auditoria (https://<SERVER_HOST>:3090); este script é de operação.
 # Guia: docs/audit.md
 set -euo pipefail
 cd "$(dirname "$0")/.."
-set -a; . ./.env; set +a
+. scripts/lib/common.sh
+sg_ensure_ca
 
 exec python3 - "$@" <<'PY'
-import base64, getpass, json, os, socket, subprocess, sys, urllib.error, urllib.parse, urllib.request
+import base64, getpass, json, os, socket, ssl, subprocess, sys, urllib.error, urllib.parse, urllib.request
 
 LOCAL_MODELS = {"local-ai"}
 args, filters, opts = sys.argv[1:], [], {"show": False, "json": False, "limit": 50, "external": False}
@@ -89,7 +90,8 @@ def record_access():
 
 record_access()
 
-host = f"http://localhost:{os.environ.get('LANGFUSE_PORT', '3000')}"
+host = os.environ["LANGFUSE_URL"]   # HTTPS pelo Caddy; certificado verificado com a CA interna
+tls = ssl.create_default_context(cafile=os.environ["SGCHAT_CA_FILE"])
 auth = base64.b64encode(f"{os.environ['LANGFUSE_INIT_PROJECT_PUBLIC_KEY']}:{os.environ['LANGFUSE_INIT_PROJECT_SECRET_KEY']}".encode()).decode()
 params = {"fields": "core,basic,io,metadata,model,usage,metrics,trace_context",
           "limit": str(min(1000, opts["limit"] * 2)), "expandMetadata": "auto_decision,security_reasons"}
@@ -98,7 +100,7 @@ if filters:
 request = urllib.request.Request(f"{host}/api/public/v2/observations?{urllib.parse.urlencode(params)}",
                                  headers={"Authorization": f"Basic {auth}"})
 try:
-    with urllib.request.urlopen(request, timeout=30) as response:
+    with urllib.request.urlopen(request, timeout=30, context=tls) as response:
         data = json.load(response).get("data", [])
 except urllib.error.HTTPError as err:
     sys.exit(f"Langfuse respondeu {err.code}: {err.read().decode()[:300]}")

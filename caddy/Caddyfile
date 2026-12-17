@@ -1,0 +1,41 @@
+# Entrada HTTPS da Corporate AI Platform.
+#
+# Um site por portal, cada um na própria porta, no IP do servidor (SERVER_HOST). O
+# certificado vem da CA interna do Caddy (`tls internal`): cada máquina cliente instala o
+# certificado raiz uma vez (scripts/export-ca.sh). Variáveis vêm do docker-compose.yml.
+#
+# O Caddy substitui qualquer X-Forwarded-For enviado pelo cliente pelo IP real da conexão
+# (não há `trusted_proxies`), e os portais só confiam nesse cabeçalho vindo do IP do Caddy.
+
+{
+	# Sem API de administração exposta.
+	admin off
+	# As portas HTTP não são publicadas: sem redirecionamento HTTP → HTTPS.
+	auto_https disable_redirects
+	# Não tenta instalar a CA no trust store do container (inútil e gera aviso).
+	skip_install_trust
+}
+
+# Portal de chat (LibreChat). flush_interval -1: as respostas em streaming (SSE) chegam
+# ao navegador sem buffer.
+https://{$SERVER_HOST}:{$LIBRECHAT_PORT:3080} {
+	tls internal
+	reverse_proxy librechat:3080 {
+		flush_interval -1
+	}
+	header -Server
+}
+
+# Observabilidade (Langfuse).
+https://{$SERVER_HOST}:{$LANGFUSE_PORT:3000} {
+	tls internal
+	reverse_proxy langfuse-web:3000
+	header -Server
+}
+
+# Portal de auditoria.
+https://{$SERVER_HOST}:{$AUDIT_PORTAL_PORT:3090} {
+	tls internal
+	reverse_proxy audit-portal:8080
+	header -Server
+}

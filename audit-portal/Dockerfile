@@ -10,4 +10,6 @@ COPY portal ./portal
 
 USER 10001
 EXPOSE 8080
-CMD ["uvicorn", "portal.main:app", "--host", "0.0.0.0", "--port", "8080", "--no-server-header", "--log-level", "info"]
+# --proxy-headers: o IP do cliente vem de X-Forwarded-For, mas só quando a conexão é de um
+# IP listado em FORWARDED_ALLOW_IPS (o Caddy); de outras origens o cabeçalho é ignorado.
+CMD ["uvicorn", "portal.main:app", "--host", "0.0.0.0", "--port", "8080", "--no-server-header", "--log-level", "info", "--proxy-headers"]

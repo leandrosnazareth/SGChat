@@ -226,14 +226,17 @@ def parse_security(raw: object) -> SecurityConfig:
             raise SecurityPolicyError("'classifier' deve ser um mapeamento")
         if c.get("enabled", True):
             model = c.get("model") or os.environ.get("LOCAL_AI_MODEL", "")
-            if not isinstance(c.get("url"), str) or not model:
-                raise SecurityPolicyError("'classifier' precisa de 'url' e 'model' (ou LOCAL_AI_MODEL)")
+            # A IA Local roda em outra máquina (GPU): sem 'url' na política, vale LOCAL_AI_URL.
+            url = c.get("url") or os.environ.get("LOCAL_AI_URL", "")
+            if not isinstance(url, str) or not url.strip() or not model:
+                raise SecurityPolicyError(
+                    "'classifier' precisa de 'url' (ou LOCAL_AI_URL) e 'model' (ou LOCAL_AI_MODEL)")
             threshold = float(c.get("confidence_threshold", DEFAULT_CONFIDENCE_THRESHOLD))
             max_chars, max_chunks = int(c.get("max_chars", 4000)), int(c.get("max_chunks", 6))
             if not 0 <= threshold <= 1 or max_chars < 200 or max_chunks < 1:
                 raise SecurityPolicyError("'classifier': limiar em [0,1], max_chars ≥ 200 e max_chunks ≥ 1")
             classifier = ClassifierSettings(
-                url=c["url"].rstrip("/"), model=str(model), timeout_seconds=float(c.get("timeout_seconds", 30)),
+                url=url.strip().rstrip("/"), model=str(model), timeout_seconds=float(c.get("timeout_seconds", 30)),
                 max_chars=max_chars, max_chunks=max_chunks,
                 max_level=_level(c.get("max_level", "CONFIDENTIAL"), "classifier.max_level"),
                 confidence_threshold=threshold, company_context=str(c.get("company_context") or "").strip(),

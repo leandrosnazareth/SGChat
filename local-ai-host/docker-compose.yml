@@ -1,0 +1,60 @@
+# IA Local (Ollama) da Corporate AI Platform — roda na MÁQUINA DA GPU (Windows ou Linux com
+# NVIDIA), separada do servidor principal. O gateway (LiteLLM) a acessa em LOCAL_AI_URL.
+#
+#   cd local-ai-host
+#   copy .env.example .env      (Linux: cp .env.example .env) e ajuste
+#   docker compose up -d        (a primeira subida baixa o modelo)
+#
+# Pré-requisitos e firewall: local-ai-host/README.md. O Ollama NÃO tem autenticação: quem
+# alcançar a porta usa o modelo. Libere-a só para o IP do servidor (firewall.ps1).
+
+name: sgchat-local-ai
+
+services:
+  # One-shot: baixa o modelo para o volume e termina. Único serviço com saída à internet.
+  ollama-pull:
+    image: ollama/ollama:0.40.0
+    entrypoint: ["/bin/sh", "/opt/local-ai/pull-model.sh"]
+    environment:
+      LOCAL_AI_MODEL: ${LOCAL_AI_MODEL:-qwen2.5:3b}
+    volumes:
+      - ollama-models:/root/.ollama
+      - ./pull-model.sh:/opt/local-ai/pull-model.sh:ro
+    restart: "no"
+
+  ollama:
+    image: ollama/ollama:0.40.0
+    restart: unless-stopped
+    depends_on:
+      ollama-pull:
+        condition: service_completed_successfully
+    environment:
+      LOCAL_AI_MODEL: ${LOCAL_AI_MODEL:-qwen2.5:3b}
+      OLLAMA_HOST: 0.0.0.0:11434
+      # Janela de contexto (tokens). Com GPU de pouca VRAM, mantenha baixa para o modelo caber.
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-8192}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-30m}
+      # Pedidos simultâneos por modelo: o classificador de segurança e as respostas de
+      # chat usam o mesmo Ollama; com GPU, 2 evita que um espere o outro.
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-2}
+    volumes:
+      - ollama-models:/root/.ollama
+    ports:
+      - "${OLLAMA_PORT:-11434}:11434"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      # Saudável apenas quando o modelo configurado está disponível.
+      test: ["CMD-SHELL", "ollama show \"$$LOCAL_AI_MODEL\" >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+volumes:
+  ollama-models:

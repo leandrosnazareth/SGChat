@@ -80,7 +80,7 @@ def send(page, text, wait_ms=15000):
 
 
 def librechat(browser):
-    ctx = browser.new_context(viewport=VIEWPORT, locale="pt-BR", color_scheme="light")
+    ctx = browser.new_context(viewport=VIEWPORT, locale="pt-BR", color_scheme="light", ignore_https_errors=True)
     page = ctx.new_page()
     page.goto(f"{CHAT}/login")
     page.wait_for_timeout(2000)
@@ -114,7 +114,7 @@ def librechat(browser):
     shot(page, "06-chat-segredo-bloqueado")
     ctx.close()
 
-    ctx = browser.new_context(viewport=VIEWPORT, locale="pt-BR", color_scheme="light")
+    ctx = browser.new_context(viewport=VIEWPORT, locale="pt-BR", color_scheme="light", ignore_https_errors=True)
     page = ctx.new_page()
     chat_login(page, "bruno.teste@corporate-ai.local")
     new_chat(page)
@@ -135,7 +135,7 @@ def langfuse_api(filters):
 
 
 def langfuse(browser):
-    ctx = browser.new_context(viewport=VIEWPORT, locale="pt-BR", color_scheme="light")
+    ctx = browser.new_context(viewport=VIEWPORT, locale="pt-BR", color_scheme="light", ignore_https_errors=True)
     page = ctx.new_page()
     page.goto(f"{LANGFUSE}/auth/sign-in")
     page.get_by_placeholder("jsdoe@example.com").fill(os.environ["LANGFUSE_EMAIL"])
@@ -185,7 +185,7 @@ def audit_login(page, email):
 
 
 def audit(browser):
-    ctx = browser.new_context(viewport=VIEWPORT, locale="pt-BR", color_scheme="light")
+    ctx = browser.new_context(viewport=VIEWPORT, locale="pt-BR", color_scheme="light", ignore_https_errors=True)
     page = ctx.new_page()
     page.goto(f"{AUDIT}/login")
     shot(page, "11-auditoria-login")
@@ -214,7 +214,7 @@ def audit(browser):
     page.locator("form[action='/logout'] button").click()
     ctx.close()
 
-    ctx = browser.new_context(viewport=VIEWPORT, locale="pt-BR", color_scheme="light")
+    ctx = browser.new_context(viewport=VIEWPORT, locale="pt-BR", color_scheme="light", ignore_https_errors=True)
     page = ctx.new_page()
     audit_login(page, "carla.auditora@corporate-ai.local")
     page.goto(f"{AUDIT}/?run=1&user=ana.teste%40corporate-ai.local&classification=CONFIDENTIAL")
@@ -226,7 +226,7 @@ def audit(browser):
     page.locator("form[action='/logout'] button").click()
     ctx.close()
 
-    ctx = browser.new_context(viewport=VIEWPORT, locale="pt-BR", color_scheme="light")
+    ctx = browser.new_context(viewport=VIEWPORT, locale="pt-BR", color_scheme="light", ignore_https_errors=True)
     page = ctx.new_page()
     audit_login(page, "edu.admin@corporate-ai.local")
     shot(page, "18-auditoria-admin-recusado")

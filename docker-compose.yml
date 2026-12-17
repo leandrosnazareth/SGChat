@@ -5,7 +5,8 @@
 name: sgchat
 
 x-langfuse-env: &langfuse-env
-  NEXTAUTH_URL: http://localhost:${LANGFUSE_PORT:-3000}
+  # Acesso por HTTPS pelo Caddy, no IP do servidor (SERVER_HOST).
+  NEXTAUTH_URL: https://${SERVER_HOST:?defina SERVER_HOST (IP do servidor) no .env}:${LANGFUSE_PORT:-3000}
   DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD:?defina LANGFUSE_DB_PASSWORD no .env}@postgres:5432/langfuse
   SALT: ${LANGFUSE_SALT:?defina LANGFUSE_SALT no .env}
   ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:?defina LANGFUSE_ENCRYPTION_KEY (64 hex) no .env}
@@ -149,8 +150,7 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
-    ports:
-      - "${LANGFUSE_PORT:-3000}:3000"
+    # Sem `ports`: publicado apenas pelo Caddy (TLS), na porta LANGFUSE_PORT.
     environment:
       <<: *langfuse-env
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:?defina LANGFUSE_NEXTAUTH_SECRET no .env}
@@ -185,14 +185,17 @@ services:
         condition: service_healthy
       litellm-bootstrap:
         condition: service_completed_successfully
-    ports:
-      - "${LIBRECHAT_PORT:-3080}:3080"
+    # Sem `ports`: publicado apenas pelo Caddy (TLS), na porta LIBRECHAT_PORT.
     # Nenhuma chave de provedor neste container: somente a chave virtual do gateway.
     environment:
       HOST: 0.0.0.0
       PORT: "3080"
-      DOMAIN_CLIENT: http://localhost:${LIBRECHAT_PORT:-3080}
-      DOMAIN_SERVER: http://localhost:${LIBRECHAT_PORT:-3080}
+      # Por IP, só HTTPS mantém os cookies de sessão (o navegador só aceita cookies
+      # seguros em HTTP para localhost).
+      DOMAIN_CLIENT: https://${SERVER_HOST:?defina SERVER_HOST (IP do servidor) no .env}:${LIBRECHAT_PORT:-3080}
+      DOMAIN_SERVER: https://${SERVER_HOST}:${LIBRECHAT_PORT:-3080}
+      # Atrás do Caddy: usa o IP do cliente em X-Forwarded-For (limites de login por IP).
+      TRUST_PROXY: "1"
       CONFIG_PATH: /app/librechat.yaml
       MONGO_URI: mongodb://mongodb:27017/LibreChat
       SEARCH: "true"
@@ -270,8 +273,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      local-ai:
-        condition: service_healthy
     environment:
       DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD}@postgres:5432/litellm
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?defina LITELLM_MASTER_KEY no .env}
@@ -281,6 +282,9 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       LITELLM_GEMINI_MODEL: gemini/${GEMINI_MODEL:-gemini-3.5-flash-lite}
       LITELLM_LOCAL_AI_MODEL: ollama_chat/${LOCAL_AI_MODEL:-qwen2.5:3b}
+      # IA Local em outra máquina (GPU): endereço e modelo, usados pelo gateway e pelo classificador.
+      LOCAL_AI_URL: ${LOCAL_AI_URL:?defina LOCAL_AI_URL (http://<IP da máquina da GPU>:11434) no .env}
+      LOCAL_AI_MODEL: ${LOCAL_AI_MODEL:-qwen2.5:3b}
       MODEL_ACCESS_POLICY_PATH: /app/policies/model-access.yaml
       QUOTA_POLICY_PATH: /app/policies/quotas.yaml
       SECURITY_POLICY_PATH: /app/policies/security.yaml
@@ -330,43 +334,9 @@ services:
     restart: "no"
 
   # ---------------------------------------------------------------------------
-  # IA Local (Ollama) — CPU por padrão; GPU via docker-compose.gpu.yml
+  # IA Local (Ollama): NÃO roda neste compose. Fica em outra máquina da LAN, com GPU, em
+  # um container próprio (local-ai-host/). O gateway a acessa por LOCAL_AI_URL (.env).
   # ---------------------------------------------------------------------------
-  local-ai-pull:
-    image: ollama/ollama:0.40.0
-    # One-shot: baixa o modelo para o volume e termina. Único serviço da IA Local
-    # com saída à internet.
-    entrypoint: ["/bin/sh", "/opt/local-ai/pull-model.sh"]
-    environment:
-      LOCAL_AI_MODEL: ${LOCAL_AI_MODEL:-qwen2.5:3b}
-    volumes:
-      - ollama-models:/root/.ollama
-      - ./local-ai/pull-model.sh:/opt/local-ai/pull-model.sh:ro
-    networks: [edge]
-    restart: "no"
-
-  local-ai:
-    image: ollama/ollama:0.40.0
-    restart: unless-stopped
-    depends_on:
-      local-ai-pull:
-        condition: service_completed_successfully
-    environment:
-      LOCAL_AI_MODEL: ${LOCAL_AI_MODEL:-qwen2.5:3b}
-      OLLAMA_HOST: 0.0.0.0:11434
-      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-8192}
-      OLLAMA_KEEP_ALIVE: 30m
-    volumes:
-      - ollama-models:/root/.ollama
-    # Somente rede interna: sem saída à internet e sem porta no host.
-    networks: [ai-net]
-    healthcheck:
-      # Saudável apenas quando o modelo configurado está disponível.
-      test: ["CMD-SHELL", "ollama show \"$$LOCAL_AI_MODEL\" >/dev/null 2>&1"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
-      start_period: 10s
 
   # ---------------------------------------------------------------------------
   # Detecção de PII (usado pelo Security Router a partir da Fase 5)
@@ -431,9 +401,12 @@ services:
         condition: service_healthy
       librechat:
         condition: service_started
-    ports:
-      - "${AUDIT_PORTAL_PORT:-3090}:8080"
+    # Sem `ports`: publicado apenas pelo Caddy (TLS), na porta AUDIT_PORTAL_PORT.
     environment:
+      # IP real do auditor na trilha: só o Caddy (IP fixo na rede edge) pode informar
+      # o cliente em X-Forwarded-For; de qualquer outra origem o cabeçalho é ignorado.
+      FORWARDED_ALLOW_IPS: ${CADDY_IP:-172.29.0.2}
+      AUDIT_COOKIE_SECURE: "true"
       AUDIT_DATABASE_URL: postgresql://audit_portal:${AUDIT_DB_PASSWORD}@postgres:5432/audit
       AUDIT_SESSION_SECRET: ${AUDIT_SESSION_SECRET:?defina AUDIT_SESSION_SECRET no .env}
       AUDIT_POLICY_PATH: /app/policy/policy.yaml
@@ -461,9 +434,54 @@ services:
       retries: 5
       start_period: 20s
 
+  # ---------------------------------------------------------------------------
+  # Entrada HTTPS (TLS) — único serviço a publicar as portas dos portais no host
+  # ---------------------------------------------------------------------------
+  caddy:
+    image: caddy:2.11.8-alpine
+    restart: unless-stopped
+    depends_on:
+      librechat:
+        condition: service_healthy
+      langfuse-web:
+        condition: service_healthy
+      audit-portal:
+        condition: service_healthy
+    environment:
+      SERVER_HOST: ${SERVER_HOST:?defina SERVER_HOST (IP do servidor) no .env}
+      LIBRECHAT_PORT: ${LIBRECHAT_PORT:-3080}
+      LANGFUSE_PORT: ${LANGFUSE_PORT:-3000}
+      AUDIT_PORTAL_PORT: ${AUDIT_PORTAL_PORT:-3090}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # A CA interna (chave raiz) fica em caddy-data: inclua no backup e nunca a perca
+      # (os navegadores dos usuários confiam nela; scripts/export-ca.sh a exporta).
+      - caddy-data:/data
+      - caddy-config:/config
+    ports:
+      - "${LIBRECHAT_PORT:-3080}:${LIBRECHAT_PORT:-3080}"
+      - "${LANGFUSE_PORT:-3000}:${LANGFUSE_PORT:-3000}"
+      - "${AUDIT_PORTAL_PORT:-3090}:${AUDIT_PORTAL_PORT:-3090}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # IP fixo na rede edge: os portais só aceitam X-Forwarded-For vindo daqui.
+    networks:
+      edge:
+        ipv4_address: ${CADDY_IP:-172.29.0.2}
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 \"$$LIBRECHAT_PORT\" && nc -z 127.0.0.1 \"$$LANGFUSE_PORT\" && nc -z 127.0.0.1 \"$$AUDIT_PORTAL_PORT\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
 networks:
-  # Única rede com saída à internet e com portas publicadas no host.
-  edge: {}
+  # Única rede com saída à internet e com portas publicadas no host. Sub-rede fixa para
+  # dar IP estável ao Caddy (CADDY_IP deve estar dentro de EDGE_SUBNET).
+  edge:
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:-172.29.0.0/24}
   frontend-net:
     internal: true
   portal-data-net:
@@ -484,9 +502,10 @@ volumes:
   clickhouse-logs:
   redis-data:
   minio-data:
-  ollama-models:
   mongodb-data:
   meilisearch-data:
   librechat-uploads:
   librechat-images:
   librechat-logs:
+  caddy-data:
+  caddy-config:

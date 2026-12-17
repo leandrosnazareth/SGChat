@@ -128,7 +128,8 @@ classified_entities:
 # Limiar de confiança: SECURITY_CONFIDENCE_THRESHOLD (.env) ou confidence_threshold aqui.
 classifier:
   enabled: true
-  url: http://local-ai:11434
+  # A IA Local (Ollama) roda em outra máquina, com GPU. Vazio → variável LOCAL_AI_URL do .env.
+  url: ""
   model: qwen2.5:3b              # vazio → variável LOCAL_AI_MODEL
   timeout_seconds: 30
   max_chars: 4000                # mensagens maiores são divididas em pedaços

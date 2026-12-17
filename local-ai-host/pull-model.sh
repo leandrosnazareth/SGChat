@@ -1,6 +1,6 @@
 #!/bin/sh
-# Executado pelo serviço one-shot local-ai-pull (único com saída à internet).
-# Baixa LOCAL_AI_MODEL para o volume compartilhado com local-ai; se o modelo já
+# Executado pelo serviço one-shot ollama-pull (local-ai-host/docker-compose.yml), na máquina
+# da GPU. Baixa LOCAL_AI_MODEL para o volume compartilhado com o serviço ollama; se o modelo já
 # estiver presente, termina sem acessar a rede.
 set -eu
 

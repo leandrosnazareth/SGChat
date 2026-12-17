@@ -3,11 +3,12 @@
 # container (definido no docker-compose.yml a partir do .env). Nenhum secret aqui.
 
 model_list:
-  # IA Local (Ollama) — nunca sai da infraestrutura; custo zero.
+  # IA Local (Ollama) — nunca sai da infraestrutura da empresa; custo zero. Roda em outra
+  # máquina da LAN, com GPU (local-ai-host/); o endereço vem de LOCAL_AI_URL no .env.
   - model_name: local-ai
     litellm_params:
       model: os.environ/LITELLM_LOCAL_AI_MODEL      # ollama_chat/<LOCAL_AI_MODEL>
-      api_base: http://local-ai:11434
+      api_base: os.environ/LOCAL_AI_URL
       input_cost_per_token: 0
       output_cost_per_token: 0
     model_info:
@@ -18,13 +19,14 @@ model_list:
   - model_name: auto
     litellm_params:
       model: os.environ/LITELLM_LOCAL_AI_MODEL
-      api_base: http://local-ai:11434
+      api_base: os.environ/LOCAL_AI_URL
       input_cost_per_token: 0
       output_cost_per_token: 0
     model_info:
       description: Escolha automática do modelo (docs/routing.md)
 
-  # Provedor externo. ATENÇÃO: sem Security Router até a Fase 5.
+  # Provedor externo. Toda requisição passa antes pelo Security Router (conteúdo não
+  # público não chega aqui: vai para a IA Local ou é bloqueado).
   - model_name: gemini
     litellm_params:
       model: os.environ/LITELLM_GEMINI_MODEL        # gemini/<GEMINI_MODEL>

@@ -6,7 +6,9 @@
 # Uso: scripts/capture-screenshots.sh [chat,langfuse,audit]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-set -a; . ./.env; set +a
+. scripts/lib/common.sh   # CHAT_URL, LANGFUSE_URL, AUDIT_URL (HTTPS no IP do servidor)
+# O Chromium do container não conhece a CA interna do Caddy: a captura ignora o certificado
+# (ignore_https_errors em capture.py). Só para as telas do README.
 [[ -f .test-users ]] || { echo "crie os usuários de teste antes (docs/audit.md, README)"; exit 2; }
 CREDENTIALS=$(python3 -c '
 import json, sys
@@ -21,8 +23,7 @@ docker run --rm --network host --ipc host -u "$(id -u):$(id -g)" \
   -e HOME=/tmp -e CREDENTIALS="$CREDENTIALS" -e ONLY="${1:-}" \
   -e LANGFUSE_EMAIL="$LANGFUSE_INIT_USER_EMAIL" -e LANGFUSE_PASSWORD="$LANGFUSE_INIT_USER_PASSWORD" \
   -e LANGFUSE_PK="$LANGFUSE_INIT_PROJECT_PUBLIC_KEY" -e LANGFUSE_SK="$LANGFUSE_INIT_PROJECT_SECRET_KEY" \
-  -e CHAT_URL="http://localhost:${LIBRECHAT_PORT:-3080}" -e LANGFUSE_URL="http://localhost:${LANGFUSE_PORT:-3000}" \
-  -e AUDIT_URL="http://localhost:${AUDIT_PORTAL_PORT:-3090}" \
+  -e CHAT_URL="$CHAT_URL" -e LANGFUSE_URL="$LANGFUSE_URL" -e AUDIT_URL="$AUDIT_URL" \
   -v "$PWD/scripts/screenshots:/opt/capture:ro" -v "$PWD/assets/screenshots:/work/assets/screenshots" \
   mcr.microsoft.com/playwright/python:v1.63.0-noble \
   bash -c 'pip install --quiet --user playwright==1.63.0 2>/dev/null; python3 /opt/capture/capture.py'

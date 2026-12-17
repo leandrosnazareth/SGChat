@@ -9,7 +9,7 @@ cd "$(dirname "$0")/../.."
 set -a; . ./.env; set +a
 
 GW="http://127.0.0.1:${LITELLM_PORT:-4000}"
-AP="http://localhost:${AUDIT_PORTAL_PORT:-3090}"
+AP="$AUDIT_URL"
 RUN="ap-$(date +%s)"
 U="$RUN@smoke.local"
 CONV="conv-$RUN"
@@ -24,7 +24,7 @@ pw() { awk -v u="$1" '$1==u{print $2}' .test-users; }
 sql() { docker compose exec -T postgres psql -U postgres -d audit -tA -F '|' -c "$1" 2>&1 || true; }
 # api <jar> <método> <caminho> [json] → código HTTP; corpo em $TMP/body, cabeçalhos em $TMP/headers
 api() {
-  local args=(-s -m 60 -o "$TMP/body" -D "$TMP/headers" -w '%{http_code}' -b "$TMP/$1" -c "$TMP/$1" -X "$2" "$AP$3")
+  local args=(--cacert "$SGCHAT_CA_FILE" -s -m 60 -o "$TMP/body" -D "$TMP/headers" -w '%{http_code}' -b "$TMP/$1" -c "$TMP/$1" -X "$2" "$AP$3")
   [[ -n "${4:-}" ]] && args+=(-H 'Content-Type: application/json' -d "$4")
   curl "${args[@]}"
 }
@@ -45,7 +45,7 @@ code=$(curl -s -m 120 -o /dev/null -w '%{http_code}' "$GW/v1/chat/completions" -
 [[ "$code" == 200 ]] && ok "conversa criada ($CONV)" || bad "chat → HTTP $code"
 filter="[{\"type\":\"string\",\"column\":\"sessionId\",\"operator\":\"=\",\"value\":\"$CONV\"}]"
 for _ in $(seq 1 30); do
-  n=$(curl -s -u "$LANGFUSE_INIT_PROJECT_PUBLIC_KEY:$LANGFUSE_INIT_PROJECT_SECRET_KEY" -G "http://localhost:${LANGFUSE_PORT:-3000}/api/public/v2/observations" \
+  n=$(curl -s --cacert "$SGCHAT_CA_FILE" -u "$LANGFUSE_INIT_PROJECT_PUBLIC_KEY:$LANGFUSE_INIT_PROJECT_SECRET_KEY" -G "$LANGFUSE_URL/api/public/v2/observations" \
       --data-urlencode "filter=$filter" | python3 -c "import json,sys;print(len(json.load(sys.stdin).get('data',[])))" 2>/dev/null)
   [[ "${n:-0}" -gt 0 ]] && break; sleep 2
 done

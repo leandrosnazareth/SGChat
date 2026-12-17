@@ -75,7 +75,7 @@ class FakeTrail:
         if self.fail:
             raise TrailUnavailable("banco fora")
         self.events.append(dict(action=action, outcome=outcome, actor=actor, roles=tuple(roles), targets=sorted(set(targets)),
-                                conversation=conversation, trace=trace, query=query or {}, reason=reason, count=count))
+                                conversation=conversation, trace=trace, query=query or {}, reason=reason, count=count, ip=ip))
         if self.log is not None:
             self.log.append(("trail", action))
         return len(self.events), f"hash{len(self.events)}"
@@ -123,7 +123,8 @@ def make(policy=POLICY, groups=GROUPS):
     portal = main.Portal(FileStore(write(policy), parse_policy, "política"), FileStore(write(groups), parse_groups, "grupos"),
                          SessionSigner("x" * 40), trail, registry, "http://librechat:3080",
                          transport=httpx.MockTransport(librechat))
-    client = TestClient(main.create_app(portal))
+    # HTTPS como em produção (Caddy): o cookie de sessão é Secure e só é devolvido por HTTPS.
+    client = TestClient(main.create_app(portal), base_url="https://testserver")
     return client, trail, registry
 
 
@@ -347,6 +348,61 @@ def test_logout_revokes_session():
     client.cookies.set("audit_session", cookie)
     assert client.get("/api/search").status_code == 401
     assert trail.events[-1]["action"] == "LOGOUT"
+
+
+# --- TLS (Caddy): cookie seguro e IP real do cliente ------------------------------------------
+
+def test_session_cookie_is_secure_httponly_strict():
+    client, _, _ = make()
+    r = login(client, "carla@corp.local")
+    cookie = r.headers["set-cookie"].lower()
+    assert "secure" in cookie and "httponly" in cookie and "samesite=strict" in cookie
+
+
+def test_cookie_secure_can_be_disabled_only_explicitly():
+    old = os.environ.get("AUDIT_COOKIE_SECURE")
+    try:
+        os.environ["AUDIT_COOKIE_SECURE"] = "false"
+        client, _, _ = make()
+        assert "secure" not in login(client, "carla@corp.local").headers["set-cookie"].lower()
+        os.environ.pop("AUDIT_COOKIE_SECURE")
+        client, _, _ = make()
+        assert "secure" in login(client, "carla@corp.local").headers["set-cookie"].lower()
+    finally:
+        if old is None:
+            os.environ.pop("AUDIT_COOKIE_SECURE", None)
+        else:
+            os.environ["AUDIT_COOKIE_SECURE"] = old
+
+
+def _login_from(peer_ip, forwarded_for, trusted="172.29.0.2"):
+    """Login passando pelo mesmo middleware do uvicorn (--proxy-headers + FORWARDED_ALLOW_IPS)."""
+    import asyncio
+
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    trail, registry = FakeTrail(), FakeRegistry()
+    portal = main.Portal(FileStore(write(POLICY), parse_policy, "política"), FileStore(write(GROUPS), parse_groups, "grupos"),
+                         SessionSigner("x" * 40), trail, registry, "http://librechat:3080",
+                         transport=httpx.MockTransport(librechat))
+    app = ProxyHeadersMiddleware(main.create_app(portal), trusted_hosts=trusted)
+
+    async def run():
+        transport = httpx.ASGITransport(app=app, client=(peer_ip, 40000))
+        async with httpx.AsyncClient(transport=transport, base_url="https://testserver") as client:
+            await client.post("/api/login", json={"email": "carla@corp.local", "password": "s1"},
+                              headers={"X-Forwarded-For": forwarded_for})
+    asyncio.run(run())
+    return [e["ip"] for e in trail.events if e["action"] == "LOGIN"]
+
+
+def test_trail_records_real_client_ip_from_trusted_proxy():
+    assert _login_from("172.29.0.2", "203.0.113.7") == ["203.0.113.7"]
+
+
+def test_forged_forwarded_for_from_untrusted_peer_is_ignored():
+    # Um container da rede edge que não é o Caddy não consegue forjar o IP da trilha.
+    assert _login_from("172.29.0.9", "203.0.113.7") == ["172.29.0.9"]
 
 
 if __name__ == "__main__" or True:

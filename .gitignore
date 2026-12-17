@@ -19,7 +19,11 @@ librechat/images/
 # Credenciais locais de usuários de teste
 .test-users
 
-# Configurações do Claude e documentação locais
+# Backups locais (dados e segredos) e histórico de políticas aplicadas por scripts
+backups/
+litellm/policies/.history/
+sgchat-root-ca.crt
+
+# Configurações do Claude locais
 /.claude/
-/docs/
 /openspec/

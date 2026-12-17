@@ -5,6 +5,11 @@
 # Uso: tests/smoke/network-isolation.sh
 set -uo pipefail
 cd "$(dirname "$0")/../.."
+set -a; . ./.env; set +a
+
+# IA Local: roda em outra máquina da LAN (local-ai-host/); host e porta vêm de LOCAL_AI_URL.
+_u="${LOCAL_AI_URL#*://}"; _u="${_u%%/*}"
+AI_HOST="${_u%%:*}"; AI_PORT="${_u##*:}"; [[ "$AI_PORT" == "$_u" ]] && AI_PORT=80
 
 PASS=0; FAIL=0
 check() { # descrição, esperado (open|closed), comando...
@@ -26,17 +31,18 @@ from_bash()   { docker compose exec -T "$1" timeout 8 bash -c "</dev/tcp/$2/$3";
 
 echo "== Portal (librechat)"
 check "librechat → litellm:4000 deve conectar (controle)"       open   from_node librechat litellm 4000
-check "librechat → local-ai:11434 deve falhar"                   closed from_node librechat local-ai 11434
+check "librechat → IA Local (GPU, $AI_HOST:$AI_PORT) deve falhar"      closed from_node librechat "$AI_HOST" "$AI_PORT"
 check "librechat → presidio-analyzer:3000 deve falhar"           closed from_node librechat presidio-analyzer 3000
 check "librechat → postgres:5432 deve falhar"                    closed from_node librechat postgres 5432
 check "librechat → clickhouse:8123 deve falhar"                  closed from_node librechat clickhouse 8123
 check "librechat → langfuse-worker:3030 deve falhar"             closed from_node librechat langfuse-worker 3030
 
-echo "== IA Local (local-ai)"
-check "litellm → local-ai:11434 deve conectar (controle)"        open   from_python litellm local-ai 11434
-check "local-ai → internet (1.1.1.1:443) deve falhar"            closed from_bash local-ai 1.1.1.1 443
-check "local-ai → internet (generativelanguage.googleapis.com:443) deve falhar" closed from_bash local-ai generativelanguage.googleapis.com 443
-check "local-ai → mongodb:27017 deve falhar"                     closed from_bash local-ai mongodb 27017
+echo "== IA Local (máquina da GPU, fora do compose)"
+check "litellm → IA Local ($AI_HOST:$AI_PORT) deve conectar (controle)" open from_python litellm "$AI_HOST" "$AI_PORT"
+check "presidio-analyzer → IA Local deve falhar"                    closed from_python presidio-analyzer "$AI_HOST" "$AI_PORT"
+check "postgres → IA Local deve falhar"                              closed from_bash postgres "$AI_HOST" "$AI_PORT"
+# Containers da rede edge (litellm, langfuse, audit-portal, caddy) alcançam a LAN: só o firewall
+# da máquina da GPU (IP do servidor) restringe; ver local-ai-host/README.md.
 
 echo "== Presidio"
 check "presidio-analyzer → internet (1.1.1.1:443) deve falhar"   closed from_python presidio-analyzer 1.1.1.1 443
@@ -51,7 +57,6 @@ check "audit-portal → langfuse-web:3000 deve conectar (controle)"      open   
 check "audit-portal → clickhouse:8123 deve falhar"                     closed from_python audit-portal clickhouse 8123
 check "audit-portal → redis:6379 deve falhar"                          closed from_python audit-portal redis 6379
 check "audit-portal → minio:9000 deve falhar"                          closed from_python audit-portal minio 9000
-check "audit-portal → local-ai:11434 deve falhar"                      closed from_python audit-portal local-ai 11434
 check "audit-portal → mongodb:27017 deve falhar"                       closed from_python audit-portal mongodb 27017
 
 echo

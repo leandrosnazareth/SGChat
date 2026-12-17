@@ -37,12 +37,13 @@ body() { # <modelo> <texto> [chaves extras JSON, sem chaves externas]
 # query <filtro JSON> → lista de observações (uma por trace) em JSON; aguarda a ingestão
 query() {
   python3 - "$1" <<'PY'
-import base64, json, os, sys, urllib.parse, urllib.request
+import base64, json, os, ssl, sys, urllib.parse, urllib.request
 auth = base64.b64encode(f"{os.environ['LANGFUSE_INIT_PROJECT_PUBLIC_KEY']}:{os.environ['LANGFUSE_INIT_PROJECT_SECRET_KEY']}".encode()).decode()
 params = urllib.parse.urlencode({"fields": "core,basic,io,metadata,model,usage,metrics,trace_context", "limit": "100", "filter": sys.argv[1]})
-req = urllib.request.Request(f"http://localhost:{os.environ.get('LANGFUSE_PORT','3000')}/api/public/v2/observations?{params}", headers={"Authorization": f"Basic {auth}"})
+req = urllib.request.Request(f"{os.environ['LANGFUSE_URL']}/api/public/v2/observations?{params}", headers={"Authorization": f"Basic {auth}"})
+tls = ssl.create_default_context(cafile=os.environ["SGCHAT_CA_FILE"])
 try:
-    data = json.load(urllib.request.urlopen(req, timeout=20)).get("data", [])
+    data = json.load(urllib.request.urlopen(req, timeout=20, context=tls)).get("data", [])
 except Exception as err:
     print("[]"); sys.exit(0)
 seen, out = set(), []

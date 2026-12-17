@@ -236,8 +236,10 @@ def create_app(portal: Portal | None = None) -> FastAPI:
         return user is not None and portal.signer.csrf_ok(user["claims"], data.get("csrf"))
 
     def set_cookie(response: Response, token: str, claims: dict) -> Response:
+        # Secure por padrão: o portal só é servido por HTTPS (Caddy). Desligar só em testes.
+        secure = os.environ.get("AUDIT_COOKIE_SECURE", "true").strip().lower() != "false"
         response.set_cookie(COOKIE, token, max_age=max(0, claims["exp"] - int(time.time())), httponly=True,
-                            samesite="strict", path="/")
+                            samesite="strict", path="/", secure=secure)
         return response
 
     # --- saúde ------------------------------------------------------------------------
