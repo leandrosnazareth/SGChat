@@ -71,7 +71,11 @@ grep -q '127.0.0.1:9' "$POLICY" || { echo "  ✘ não foi possível alterar clas
 sleep 2
 U="$RUN-down@smoke.local"
 code=$(chat "$U" gemini "Explique o padrão de projeto Observer com um exemplo simples ($RUN).")
-[[ "$code" != 200 && "$code" != 000 ]] && ok "texto público com classificador fora → erro HTTP $code (não saiu)" || bad "esperado erro, obtido $code"
+# Fail-closed: sem o classificador, o conteúdo "público" não sai; é atendido pela IA Local.
+r=$(record "$U")
+[[ "$code" == 200 && "$r" == local-ai\|CONFIDENTIAL\|SECURITY_POLICY\|*classifier_unavailable* ]] \
+  && ok "texto público com classificador fora → atendido pela IA Local (HTTP 200, classifier_unavailable)" \
+  || bad "esperado IA Local + classifier_unavailable; HTTP $code, registro: $r"
 sleep 12
 n=$(docker compose exec -T postgres psql -U postgres -d litellm -tA -c \
   "select count(*) from \"LiteLLM_SpendLogs\" where end_user='$U' and model_group='gemini'")

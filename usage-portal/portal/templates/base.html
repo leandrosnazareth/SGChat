@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Meu consumo{% endblock %} · Corporate AI</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <strong>Corporate AI · Meu consumo</strong>
+  {% if user %}
+  <nav>
+    <span class="who">{{ user.email }}</span>
+    <form method="post" action="/logout" class="inline">
+      <input type="hidden" name="csrf" value="{{ user.csrf }}">
+      <button type="submit" class="link">Sair</button>
+    </form>
+  </nav>
+  {% endif %}
+</header>
+<main>
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>

@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Meu consumo{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Meu consumo</h1>
+  <p>Estes são os seus limites de uso dos modelos de IA e quanto você já usou no período.
+     Quando um limite esgota, o que acontece depende da regra (descrita em cada linha): a resposta passa a vir da
+     <strong>IA Local</strong>, sem custo, ou a mensagem é recusada até a renovação.</p>
+  <p class="small">Perfil: {{ summary.groups | join(", ") or "padrão" }} · atualizado em {{ summary.generated_at }}.
+     Os números podem levar alguns segundos para refletir a última resposta.</p>
+</section>
+
+{% if not summary.limits_available %}
+<section class="card"><p class="error">Os limites não puderam ser carregados agora. Tente de novo em alguns minutos
+  ou fale com o administrador.</p></section>
+{% endif %}
+
+{% for model in summary.models %}
+<section class="card model">
+  <h2>{{ model.label }}
+    {% if model.unlimited %}<span class="unlimited">Sem limite</span>
+    {% elif not model.rules %}<span class="muted">Sem cota definida para você</span>{% endif %}</h2>
+  {% if model.unlimited %}
+    <p class="legend">Modelo interno da empresa: os dados não saem da infraestrutura e não há cota.</p>
+  {% endif %}
+  {% for rule in model.rules %}
+  <div class="rule lvl-{{ rule.level }}">
+    <div>
+      <strong>{{ rule.scope }}</strong> · {{ rule.period }}
+      {% if rule.override %}<span class="small">(substitui a cota padrão)</span>{% endif %}<br>
+      <span class="small">Renova em {{ rule.resets_at }}</span>
+    </div>
+    <div>
+      {% if rule.company %}
+        <progress max="100" value="{{ rule.pct }}" aria-label="Limite da empresa"></progress>
+        <span class="small">{{ rule.pct }}% do limite da empresa usado neste período (compartilhado por todos os usuários)</span>
+      {% endif %}
+      {% if rule.tokens %}
+        <progress max="100" value="{{ rule.tokens.pct }}" aria-label="Tokens usados"></progress>
+        <span>{{ rule.tokens.used | num }} de {{ rule.tokens.limit | num }} tokens ({{ rule.tokens.pct }}%) ·
+              restam <strong>{{ rule.tokens.remaining | num }}</strong></span>
+      {% endif %}
+      {% if rule.cost %}
+        <progress max="100" value="{{ rule.cost.pct }}" aria-label="Custo usado"></progress>
+        <span>US$ {{ "%.2f" | format(rule.cost.used) }} de US$ {{ "%.2f" | format(rule.cost.limit) }} ({{ rule.cost.pct }}%) ·
+              restam <strong>US$ {{ "%.2f" | format(rule.cost.remaining) }}</strong></span>
+      {% endif %}
+      <br>
+      {% if rule.exceeded %}<span class="badge exceeded">Esgotada</span>
+      {% elif rule.level == "warn" %}<span class="badge warn">Atenção: perto do limite</span>
+      {% else %}<span class="badge ok">Dentro do limite</span>{% endif %}
+      {% if rule.exceeded or rule.level == "warn" %}<span class="small">{{ rule.what_happens }}</span>{% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</section>
+{% endfor %}
+
+<section class="card">
+  <h2>Minhas últimas requisições</h2>
+  <p class="small">Últimos {{ summary.window_days }} dias, até 50 chamadas. Mostra só data, modelo e tokens; o conteúdo das suas conversas não aparece aqui.</p>
+  {% if summary.events %}
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Quando</th><th>Modelo</th><th>Observação</th><th class="num">Tokens</th><th>Resultado</th></tr></thead>
+    <tbody>
+    {% for e in summary.events %}
+      <tr{% if not e.ok %} class="blocked"{% endif %}>
+        <td>{{ e.when }}</td>
+        <td>{% if e.redirected %}{{ e.requested }} → <strong>{{ e.effective }}</strong>{% else %}{{ e.effective }}{% endif %}</td>
+        <td>{{ e.reason }}</td>
+        <td class="num">{{ e.tokens | num }}</td>
+        <td>{% if e.ok %}<span class="ok">ok</span>{% else %}<span class="error">não concluída</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<p class="muted">Nenhuma requisição nos últimos {{ summary.window_days }} dias.</p>{% endif %}
+</section>
+{% endblock %}

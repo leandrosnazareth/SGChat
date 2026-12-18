@@ -39,3 +39,10 @@ https://{$SERVER_HOST}:{$AUDIT_PORTAL_PORT:3090} {
 	reverse_proxy audit-portal:8080
 	header -Server
 }
+
+# Portal "Meu consumo": cada usuário vê o próprio consumo e as cotas por modelo.
+https://{$SERVER_HOST}:{$USAGE_PORTAL_PORT:3095} {
+	tls internal
+	reverse_proxy usage-portal:8080
+	header -Server
+}

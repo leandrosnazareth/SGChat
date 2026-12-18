@@ -198,7 +198,7 @@ def test_failure_event_feeds_availability():
 
 def test_no_candidate_fallback_or_403():
     data, exc = route(make_router(), COMPLEX_HARD, user="zeca@corp.local")
-    assert exc is not None and exc.status_code == 403 and exc.detail["error"] == "MODEL_ACCESS_DENIED"
+    assert exc is not None and exc.status_code == 403 and exc.detail["code"] == "MODEL_ACCESS_DENIED" and exc.detail["reason"] == "auto_no_candidate" and exc.detail["error"] != "MODEL_ACCESS_DENIED"
     policy = REAL_ROUTING.replace("  local-ai: {quality: 2, cost: 0}\n", "")
     data, exc = route(make_router(routing=policy), COMPLEX_HARD, user="bruno@corp.local")
     assert exc is None and data["model"] == "local-ai" and decision(data)["rule"] == "no_candidate_fallback"

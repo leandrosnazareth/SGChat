@@ -46,7 +46,9 @@ litellm_settings:
   # - model_router: escolha automática quando o modelo pedido é "auto" (policies/routing.yaml, docs/routing.md)
   # - quota_policy: cotas de tokens e budgets em US$ (policies/quotas.yaml, docs/quotas.md)
   # - audit_metadata.finish: tags pesquisáveis com a decisão (docs/audit.md)
-  callbacks: ["custom.audit_metadata.start", "custom.model_access.handler", "custom.security_router.handler", "custom.model_router.handler", "custom.quota_policy.handler", "custom.audit_metadata.finish"]
+  # - user_messages: mensagens claras ao usuário (policies/messages.yaml, docs/user-guide.md): troca
+  #   falhas do provedor/IA Local por texto amigável e, nas respostas redirecionadas à IA Local, insere o aviso
+  callbacks: ["custom.audit_metadata.start", "custom.model_access.handler", "custom.security_router.handler", "custom.model_router.handler", "custom.quota_policy.handler", "custom.audit_metadata.finish", "custom.user_messages.handler"]
   # Auditoria (Fase 8): toda chamada, atendida ou não, vira trace no Langfuse interno
   # (LANGFUSE_HOST/PUBLIC_KEY/SECRET_KEY no docker-compose.yml).
   success_callback: ["langfuse"]

@@ -29,8 +29,5 @@ sg_curl() {
   curl --cacert "$SGCHAT_CA_FILE" "$@"
 }
 
-# Registro de ações administrativas: data, usuário do SO e ação. Nunca grave senhas aqui.
-sg_admin_log() {
-  mkdir -p logs
-  printf '%s %s@%s %s\n' "$(date -u +%FT%TZ)" "${USER:-?}" "$(hostname)" "$*" >> logs/admin-actions.log
-}
+# sg_admin_log: registro das ações administrativas (sem segredos) em logs/admin-actions.log.
+. "$(dirname "${BASH_SOURCE[0]}")/admin-log.sh"

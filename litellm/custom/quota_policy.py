@@ -23,9 +23,8 @@ import os
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo  # noqa: F401  (reexportado: os testes usam qp.ZoneInfo)
 
 import yaml
 from fastapi import HTTPException
@@ -35,9 +34,23 @@ POLICY_PATH = os.environ.get("QUOTA_POLICY_PATH", "/app/policies/quotas.yaml")
 ACCESS_MODULE_PATH = os.environ.get(
     "MODEL_ACCESS_MODULE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "model_access.py")
 )
-QUOTA_TZ = ZoneInfo(os.environ.get("QUOTA_TIMEZONE", "America/Sao_Paulo"))
-ACTIONS = ("LOCAL_FALLBACK", "BLOCK")
-PERIODS = ("daily", "weekly", "monthly")
+CORE_MODULE_PATH = os.environ.get(
+    "QUOTA_CORE_MODULE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "quota_core.py")
+)
+
+
+def _load_core():
+    """Regras, validação, períodos e precedência vivem em quota_core.py (puro; o portal 'Meu consumo' usa o mesmo)."""
+    spec = importlib.util.spec_from_file_location("corporate_quota_core", CORE_MODULE_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_core = _load_core()
+QUOTA_TZ, ACTIONS, PERIODS = _core.QUOTA_TZ, _core.ACTIONS, _core.PERIODS
+QuotaPolicyError, Rule, QuotaConfig = _core.QuotaPolicyError, _core.Rule, _core.QuotaConfig
+parse_quotas, period_start, period_end, status_for = _core.parse_quotas, _core.period_start, _core.period_end, _core.status_for
 ADMIN_ROLE = "proxy_admin"
 # Usados quando a política de cotas está indisponível (fail-closed).
 SAFE_FALLBACK_MODEL = "local-ai"
@@ -52,6 +65,24 @@ DIRECT = "DIRECT"
 
 logger = logging.getLogger("corporate.quota_policy")
 
+_MESSAGES = None
+
+
+def _detail(code: str, **fields) -> dict:
+    """Detalhe do erro HTTP: texto amigável em "error" e o código estável em "code" (custom/user_messages.py).
+    Se o catálogo não puder ser carregado, o erro continua sendo devolvido, só com o código como texto."""
+    global _MESSAGES
+    try:
+        if _MESSAGES is None:
+            path = os.environ.get("MESSAGES_MODULE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "user_messages.py")
+            spec = importlib.util.spec_from_file_location("corporate_user_messages_for_quota_policy", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _MESSAGES = module
+        return _MESSAGES.error_detail(code, **fields)
+    except Exception:
+        return {"error": code, "code": code, **{k: v for k, v in fields.items() if v is not None}}
+
 
 def _env_action(name: str) -> str:
     value = os.environ.get(name, "LOCAL_FALLBACK").strip().upper()
@@ -60,124 +91,6 @@ def _env_action(name: str) -> str:
 
 TOKEN_QUOTA_ACTION = _env_action("TOKEN_QUOTA_ACTION")
 BUDGET_ACTION = _env_action("BUDGET_ACTION")
-
-
-class QuotaPolicyError(ValueError):
-    """Política de cotas ausente ou estruturalmente inválida."""
-
-
-@dataclass(frozen=True)
-class Rule:
-    name: str
-    target_kind: str            # user | group | all_users | global
-    target_value: str | None    # e-mail (minúsculo) ou nome do grupo
-    models: frozenset | None    # None = todos os externos (não ilimitados)
-    period: str
-    max_tokens: int | None
-    max_cost_usd: float | None
-    action: str | None
-
-    def covers(self, model: str) -> bool:
-        return self.models is None or model in self.models
-
-    def targets(self, user: str, groups: tuple) -> bool:
-        if self.target_kind in ("all_users", "global"):
-            return True
-        if self.target_kind == "user":
-            return self.target_value == user
-        return self.target_value in groups
-
-
-@dataclass(frozen=True)
-class QuotaConfig:
-    fallback_model: str
-    unlimited_models: frozenset
-    rules: tuple
-
-    def applicable(self, user: str, groups: tuple, model: str) -> list:
-        if model in self.unlimited_models:
-            return []
-        return [r for r in self.rules if r.covers(model) and r.targets(user, groups)]
-
-
-def _limit(value, name: str, kind):
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
-        raise QuotaPolicyError(f"regra {name!r}: limite inválido {value!r}")
-    return kind(value)
-
-
-def parse_quotas(raw: object) -> QuotaConfig:
-    """Valida a política; qualquer violação gera QuotaPolicyError."""
-    if not isinstance(raw, dict):
-        raise QuotaPolicyError("a política deve ser um mapeamento YAML")
-    if raw.get("version") != 1:
-        raise QuotaPolicyError(f"versão de política não suportada: {raw.get('version')!r}")
-    fallback = raw.get("fallback_model")
-    if not isinstance(fallback, str) or not fallback:
-        raise QuotaPolicyError("'fallback_model' é obrigatório")
-    unlimited = raw.get("unlimited_models")
-    if not isinstance(unlimited, list) or not all(isinstance(m, str) and m for m in unlimited):
-        raise QuotaPolicyError("'unlimited_models' deve ser uma lista de nomes")
-    if fallback not in unlimited:
-        raise QuotaPolicyError("'fallback_model' deve estar em 'unlimited_models' (evita redirecionamento em cadeia)")
-    rules_raw = raw.get("rules")
-    if not isinstance(rules_raw, list):
-        raise QuotaPolicyError("'rules' deve ser uma lista")
-
-    rules, names = [], set()
-    for item in rules_raw:
-        if not isinstance(item, dict):
-            raise QuotaPolicyError("cada regra deve ser um mapeamento")
-        name = item.get("name")
-        if not isinstance(name, str) or not name or name in names:
-            raise QuotaPolicyError(f"regra sem 'name' ou com nome repetido: {name!r}")
-        names.add(name)
-
-        target = item.get("applies_to")
-        if target in ("all_users", "global"):
-            kind, value = target, None
-        elif isinstance(target, str) and target.startswith(("user:", "group:")) and target.split(":", 1)[1].strip():
-            kind, value = target.split(":", 1)
-            value = value.strip().lower() if kind == "user" else value.strip()
-        else:
-            raise QuotaPolicyError(f"regra {name!r}: 'applies_to' inválido {target!r}")
-
-        models = item.get("models")
-        if models == "external":
-            models_set = None
-        elif isinstance(models, list) and models and all(isinstance(m, str) and m for m in models):
-            if set(models) & set(unlimited):
-                raise QuotaPolicyError(f"regra {name!r}: modelos ilimitados não podem ter cota")
-            models_set = frozenset(models)
-        else:
-            raise QuotaPolicyError(f"regra {name!r}: 'models' deve ser uma lista ou 'external'")
-
-        period = item.get("period")
-        if period not in PERIODS:
-            raise QuotaPolicyError(f"regra {name!r}: 'period' deve ser um de {PERIODS}")
-        max_tokens = _limit(item.get("max_tokens"), name, int)
-        max_cost = _limit(item.get("max_cost_usd"), name, float)
-        if max_tokens is None and max_cost is None:
-            raise QuotaPolicyError(f"regra {name!r}: informe 'max_tokens' e/ou 'max_cost_usd'")
-        action = item.get("action")
-        if action is not None and action not in ACTIONS:
-            raise QuotaPolicyError(f"regra {name!r}: 'action' deve ser um de {ACTIONS}")
-
-        rules.append(Rule(name, kind, value, models_set, period, max_tokens, max_cost, action))
-    return QuotaConfig(fallback, frozenset(unlimited), tuple(rules))
-
-
-def period_start(period: str, now: datetime, tz: ZoneInfo = QUOTA_TZ) -> datetime:
-    """Início (UTC) do período de calendário corrente no fuso `tz`."""
-    local = now.astimezone(tz)
-    start = local.replace(hour=0, minute=0, second=0, microsecond=0)
-    if period == "weekly":
-        start -= timedelta(days=start.weekday())
-    elif period == "monthly":
-        start = start.replace(day=1)
-    return start.astimezone(timezone.utc)
 
 
 class MemoryUsage:
@@ -384,7 +297,7 @@ class QuotaPolicy(CustomLogger):
         meta["blocked"] = True
         meta.pop("effective_model", None)
         logger.warning("quota_policy: BLOQUEADO user=%s model=%s reason=%s rule=%s", user, model, reason, rule_name or "-")
-        raise HTTPException(status_code=429, detail={"error": reason, "rule": rule_name, "model": model})
+        raise HTTPException(status_code=429, detail=_detail(reason, rule=rule_name, model=model))
 
     async def async_log_success_event(self, kwargs, response_obj, start_time, end_time):
         slo = kwargs.get("standard_logging_object") or {}

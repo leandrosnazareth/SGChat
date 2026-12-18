@@ -18,17 +18,19 @@ import json
 import os
 import sys
 
-ONE_SHOT = {"litellm-bootstrap", "audit-db-init"}
+ONE_SHOT = {"litellm-bootstrap", "audit-db-init", "usage-db-init"}
 expected = set(os.environ["EXPECTED"].split())
 librechat = os.environ.get("LIBRECHAT_PORT", "3080")
 langfuse = os.environ.get("LANGFUSE_PORT", "3000")
 litellm = os.environ.get("LITELLM_PORT", "4000")
 audit = os.environ.get("AUDIT_PORTAL_PORT", "3090")
-web_ports = {librechat, langfuse, audit}   # portais: publicados apenas pelo Caddy (TLS)
+usage = os.environ.get("USAGE_PORTAL_PORT", "3095")
+web_ports = {librechat, langfuse, audit, usage}   # portais: publicados apenas pelo Caddy (TLS)
 allowed = {
     ("0.0.0.0", librechat), ("::", librechat),
     ("0.0.0.0", langfuse), ("::", langfuse),
     ("0.0.0.0", audit), ("::", audit),
+    ("0.0.0.0", usage), ("::", usage),
     ("127.0.0.1", litellm),
 }
 

@@ -1,0 +1,37 @@
+# Mensagens ao usuário — Corporate AI Platform
+#
+# Texto que o usuário vê no portal de chat quando o gateway bloqueia, nega ou redireciona um
+# pedido, e quando o provedor ou a IA Local falha. Aplicado por litellm/custom/user_messages.py;
+# alterações valem na próxima requisição, sem reiniciar. Erro de sintaxe NÃO derruba nada: o
+# gateway volta aos textos padrão embutidos (e registra o erro no log).
+# Valide antes de aplicar: scripts/validate-policies.sh
+#
+# REGRAS PARA ESCREVER OS TEXTOS
+# - Os AVISOS (NOTICE.*) viram parte da conversa e são reenviados ao modelo nos turnos seguintes,
+#   passando pelo Security Router. Nunca inclua endereços IP ou URLs da empresa, nem palavras que
+#   as regras de security.yaml tratam como não públicas (ex.: confidencial, sigiloso, restrito).
+#   Um teste (tests/unit/test_user_messages.py) confere que o catálogo continua PUBLIC.
+# - Não cite regras, termos detectados nem detalhes técnicos: o usuário deve saber o que fazer.
+# - Placeholders: {model} = modelo pedido. Em MODEL_ACCESS_DENIED.* e nas cotas, {model} existe.
+#
+# Chaves: CÓDIGO ou CÓDIGO.motivo (a mais específica vence). Códigos aceitos:
+#   SECURITY_POLICY_BLOCKED
+#   MODEL_ACCESS_DENIED  (.model_not_allowed .missing_identity .policy_unavailable .auto_no_candidate)
+#   TOKEN_QUOTA_EXCEEDED  BUDGET_EXCEEDED  QUOTA_CHECK_UNAVAILABLE
+#   RATE_LIMITED  LOCAL_AI_UNAVAILABLE  PROVIDER_UNAVAILABLE  SERVICE_ERROR
+#   NOTICE.SECURITY_POLICY  NOTICE.TOKEN_QUOTA_EXCEEDED  NOTICE.BUDGET_EXCEEDED  NOTICE.QUOTA_CHECK_UNAVAILABLE
+
+version: 1
+
+# Aviso no início da resposta quando ela veio da IA Local em vez do modelo escolhido, por
+# política de segurança ou cota. false desliga os avisos (os bloqueios continuam com mensagem).
+notices:
+  enabled: true
+
+# Só o que for diferente do texto padrão precisa estar aqui. Exemplo:
+#
+# messages:
+#   SECURITY_POLICY_BLOCKED: >-
+#     Sua mensagem parece conter uma senha ou chave de acesso e não foi enviada a nenhum modelo.
+#     Retire a informação sensível e tente de novo; em caso de dúvida, fale com a segurança da informação.
+messages: {}

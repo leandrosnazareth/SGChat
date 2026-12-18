@@ -64,7 +64,8 @@ def call(hook, model, email=None, role="internal_user"):
         return "allowed"
     except ma.HTTPException as exc:
         assert exc.status_code == 403, exc.status_code
-        assert exc.detail["error"] == "MODEL_ACCESS_DENIED", exc.detail
+        assert exc.detail["code"] == "MODEL_ACCESS_DENIED", exc.detail
+        assert exc.detail["error"] != "MODEL_ACCESS_DENIED" and exc.detail["error"].strip(), exc.detail   # texto para o usuário
         return exc.detail["reason"]
 
 

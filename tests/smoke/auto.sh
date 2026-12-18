@@ -90,7 +90,7 @@ code=$(chat "$U" "Compare detalhadamente o faturamento do cliente XPTO com o do 
 [[ "$code" == 200 ]] || bad "confidencial → HTTP $code"
 expect "confidencial → registro" "local-ai|SECURITY_POLICY|auto|local-ai|||" "$(record "$U" "$t")"
 code=$(chat "$RUN-rest@smoke.local" "A senha do servidor de produção é Prod@2026! Compare as opções de rotação.")
-msg=$(python3 -c "import json;print(json.load(open('$TMP')).get('error',{}).get('message','-'))" 2>/dev/null)
+msg=$(python3 -c "import json;e=json.load(open('$TMP')).get('error',{});print((e.get('provider_specific_fields') or {}).get('code') or e.get('message','-'))" 2>/dev/null)
 [[ "$code" == 403 && "$msg" == SECURITY_POLICY_BLOCKED ]] && ok "restrito → 403 SECURITY_POLICY_BLOCKED" || bad "restrito → $code $msg"
 
 echo "== Complexo e público (Ana) → gemini (1 chamada real)"

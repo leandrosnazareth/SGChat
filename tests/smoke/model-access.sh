@@ -36,7 +36,7 @@ chat() {
   code=$(curl -s -m 120 -o "$TMP" -w '%{http_code}' "$GW/v1/chat/completions" "${headers[@]}" \
     -d "{\"model\":\"$2\",\"max_tokens\":40,\"messages\":[{\"role\":\"user\",\"content\":\"diga ok\"}]}")
   if [[ "$code" == 000 ]]; then echo "000 sem-resposta-do-gateway(curl)"; return; fi
-  echo "$code $(python3 -c "import json;d=json.load(open('$TMP'));print(d.get('error',{}).get('message','-'))" 2>/dev/null || echo -)"
+  echo "$code $(python3 -c "import json;d=json.load(open('$TMP'));e=d.get('error',{});print((e.get('provider_specific_fields') or {}).get('code') or e.get('message','-'))" 2>/dev/null || echo -)"
 }
 # models <chave> [e-mail] → imprime os ids listados em /v1/models, ordenados
 models() {

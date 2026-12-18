@@ -56,7 +56,8 @@ services:
       - postgres-data:/var/lib/postgresql/data
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
     # audit-net: só o portal de auditoria e o one-shot que instala a trilha (Fase 9).
-    networks: [data-net, audit-net]
+    # usage-net: só o portal "Meu consumo" e o one-shot que instala as funções de leitura do consumo.
+    networks: [data-net, audit-net, usage-net]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 3s
@@ -74,6 +75,8 @@ services:
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       - clickhouse-logs:/var/log/clickhouse-server
+      # Destino permitido para BACKUP ... TO File(...) (scripts/backup.sh).
+      - ./clickhouse/config.d/backup.xml:/etc/clickhouse-server/config.d/backup.xml:ro
     networks: [data-net]
     healthcheck:
       test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
@@ -303,6 +306,11 @@ services:
       - ./litellm/custom:/app/custom:ro
       # Diretório (não arquivo) para que edições da política sejam vistas sem reinício.
       - ./litellm/policies:/app/policies:ro
+      # Ferramentas administrativas (scripts/validate-policies.sh, explain.sh...): usam os mesmos
+      # parsers dos hooks; leem a política do portal de auditoria só para conferir as referências.
+      - ./litellm/tools:/app/tools:ro
+      - ./audit-portal/policy:/app/audit-policy:ro
+      - ./audit-portal/portal/policy.py:/app/audit-policy-module/policy.py:ro
     ports:
       # Apenas loopback, para testes de fumaça a partir do host.
       - "127.0.0.1:${LITELLM_PORT:-4000}:4000"
@@ -435,6 +443,66 @@ services:
       start_period: 20s
 
   # ---------------------------------------------------------------------------
+  # "Meu consumo": cada usuário vê o próprio consumo e as cotas por modelo — docs/quotas.md
+  # ---------------------------------------------------------------------------
+  usage-db-init:
+    image: postgres:17.11
+    # One-shot idempotente: papel usage_portal e as funções que ele pode executar (sem acesso a tabelas).
+    # Espera o LiteLLM criar as tabelas (depends_on healthy + espera da tabela no script).
+    entrypoint: ["bash", "/opt/usage/init.sh"]
+    depends_on:
+      litellm:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      USAGE_DB_PASSWORD: ${USAGE_DB_PASSWORD:?defina USAGE_DB_PASSWORD no .env}
+    volumes:
+      - ./usage-portal/sql/init.sh:/opt/usage/init.sh:ro
+    networks: [usage-net]
+    restart: "no"
+
+  usage-portal:
+    build: ./usage-portal
+    image: sgchat/usage-portal:1.0.0
+    restart: unless-stopped
+    depends_on:
+      usage-db-init:
+        condition: service_completed_successfully
+      librechat:
+        condition: service_started
+    # Sem `ports`: publicado apenas pelo Caddy (TLS), na porta USAGE_PORTAL_PORT.
+    environment:
+      FORWARDED_ALLOW_IPS: ${CADDY_IP:-172.29.0.2}
+      USAGE_COOKIE_SECURE: "true"
+      USAGE_DATABASE_URL: postgresql://usage_portal:${USAGE_DB_PASSWORD}@postgres:5432/litellm
+      USAGE_SESSION_SECRET: ${USAGE_SESSION_SECRET:?defina USAGE_SESSION_SECRET no .env}
+      LIBRECHAT_URL: http://librechat:3080
+      MODEL_ACCESS_POLICY_PATH: /app/policies/model-access.yaml
+      QUOTA_POLICY_PATH: /app/policies/quotas.yaml
+      QUOTA_CORE_PATH: /app/shared/quota_core.py
+      QUOTA_TIMEZONE: ${QUOTA_TIMEZONE:-America/Sao_Paulo}
+      TOKEN_QUOTA_ACTION: ${TOKEN_QUOTA_ACTION:-LOCAL_FALLBACK}
+      BUDGET_ACTION: ${BUDGET_ACTION:-LOCAL_FALLBACK}
+      TZ: UTC
+    volumes:
+      - ./litellm/policies:/app/policies:ro
+      # Mesmo núcleo de cotas do gateway: os números da página são os que o gateway aplica.
+      - ./litellm/custom/quota_core.py:/app/shared/quota_core.py:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # edge: alcançar o LibreChat (validação do login) e ser alcançado pelo Caddy; usage-net: só o Postgres.
+    networks: [edge, usage-net]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # ---------------------------------------------------------------------------
   # Entrada HTTPS (TLS) — único serviço a publicar as portas dos portais no host
   # ---------------------------------------------------------------------------
   caddy:
@@ -447,8 +515,11 @@ services:
         condition: service_healthy
       audit-portal:
         condition: service_healthy
+      usage-portal:
+        condition: service_healthy
     environment:
       SERVER_HOST: ${SERVER_HOST:?defina SERVER_HOST (IP do servidor) no .env}
+      USAGE_PORTAL_PORT: ${USAGE_PORTAL_PORT:-3095}
       LIBRECHAT_PORT: ${LIBRECHAT_PORT:-3080}
       LANGFUSE_PORT: ${LANGFUSE_PORT:-3000}
       AUDIT_PORTAL_PORT: ${AUDIT_PORTAL_PORT:-3090}
@@ -462,6 +533,7 @@ services:
       - "${LIBRECHAT_PORT:-3080}:${LIBRECHAT_PORT:-3080}"
       - "${LANGFUSE_PORT:-3000}:${LANGFUSE_PORT:-3000}"
       - "${AUDIT_PORTAL_PORT:-3090}:${AUDIT_PORTAL_PORT:-3090}"
+      - "${USAGE_PORTAL_PORT:-3095}:${USAGE_PORTAL_PORT:-3095}"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     # IP fixo na rede edge: os portais só aceitam X-Forwarded-For vindo daqui.
@@ -469,7 +541,7 @@ services:
       edge:
         ipv4_address: ${CADDY_IP:-172.29.0.2}
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 \"$$LIBRECHAT_PORT\" && nc -z 127.0.0.1 \"$$LANGFUSE_PORT\" && nc -z 127.0.0.1 \"$$AUDIT_PORTAL_PORT\""]
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 \"$$LIBRECHAT_PORT\" && nc -z 127.0.0.1 \"$$LANGFUSE_PORT\" && nc -z 127.0.0.1 \"$$AUDIT_PORTAL_PORT\" && nc -z 127.0.0.1 \"$$USAGE_PORTAL_PORT\""]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -494,6 +566,9 @@ networks:
     internal: true
   # Trilha de acesso dos auditores: postgres ↔ audit-portal / audit-db-init (Fase 9).
   audit-net:
+    internal: true
+  # Leitura do consumo: postgres ↔ usage-portal / usage-db-init.
+  usage-net:
     internal: true
 
 volumes:

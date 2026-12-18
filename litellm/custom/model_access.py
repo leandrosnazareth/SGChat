@@ -13,6 +13,7 @@ registrá-lo em sys.modules (por isso não usa `from __future__ import annotatio
 que quebraria os dataclasses).
 """
 
+import importlib.util
 import logging
 import os
 import threading
@@ -27,6 +28,24 @@ ADMIN_ROLE = "proxy_admin"
 DENIED = "MODEL_ACCESS_DENIED"
 
 logger = logging.getLogger("corporate.model_access")
+
+_MESSAGES = None
+
+
+def _detail(code: str, **fields) -> dict:
+    """Detalhe do erro HTTP: texto amigável em "error" e o código estável em "code" (custom/user_messages.py).
+    Se o catálogo não puder ser carregado, o erro continua sendo devolvido, só com o código como texto."""
+    global _MESSAGES
+    try:
+        if _MESSAGES is None:
+            path = os.environ.get("MESSAGES_MODULE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "user_messages.py")
+            spec = importlib.util.spec_from_file_location("corporate_user_messages_for_model_access", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _MESSAGES = module
+        return _MESSAGES.error_detail(code, **fields)
+    except Exception:
+        return {"error": code, "code": code, **{k: v for k, v in fields.items() if v is not None}}
 
 
 class PolicyError(ValueError):
@@ -147,7 +166,7 @@ def _deny(user: str | None, model: str | None, reason: str, groups: tuple[str, .
         "model_access: NEGADO user=%s model=%s reason=%s groups=%s",
         user or "-", model or "-", reason, ",".join(groups) or "-",
     )
-    return HTTPException(status_code=403, detail={"error": DENIED, "reason": reason, "model": model})
+    return HTTPException(status_code=403, detail=_detail(DENIED, reason=reason, model=model))
 
 
 class ModelAccessControl(CustomLogger):

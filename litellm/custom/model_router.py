@@ -40,6 +40,24 @@ QUOTA_EXCLUSION = {"TOKEN_QUOTA_EXCEEDED": "quota", "BUDGET_EXCEEDED": "budget",
 
 logger = logging.getLogger("corporate.model_router")
 
+_MESSAGES = None
+
+
+def _detail(code: str, **fields) -> dict:
+    """Detalhe do erro HTTP: texto amigável em "error" e o código estável em "code" (custom/user_messages.py).
+    Se o catálogo não puder ser carregado, o erro continua sendo devolvido, só com o código como texto."""
+    global _MESSAGES
+    try:
+        if _MESSAGES is None:
+            path = os.environ.get("MESSAGES_MODULE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "user_messages.py")
+            spec = importlib.util.spec_from_file_location("corporate_user_messages_for_model_router", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _MESSAGES = module
+        return _MESSAGES.error_detail(code, **fields)
+    except Exception:
+        return {"error": code, "code": code, **{k: v for k, v in fields.items() if v is not None}}
+
 
 class RoutingPolicyError(ValueError):
     """Política de roteamento ausente ou inválida."""
@@ -312,7 +330,7 @@ class ModelRouter(CustomLogger):
                 meta.update({"routing_reason": ROUTING_REASON, "auto_decision": decision, "blocked": True})
                 meta.pop("effective_model", None)
                 logger.warning("model_router: nenhum modelo disponível para %s — negando", user or "-")
-                raise HTTPException(status_code=403, detail={"error": "MODEL_ACCESS_DENIED", "reason": "auto_no_candidate"})
+                raise HTTPException(status_code=403, detail=_detail("MODEL_ACCESS_DENIED", reason="auto_no_candidate"))
 
         decision["chosen"] = chosen
         data["model"] = chosen

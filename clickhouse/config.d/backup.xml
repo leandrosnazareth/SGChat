@@ -1,0 +1,8 @@
+<clickhouse>
+    <!-- Destino permitido para BACKUP ... TO File('<nome>') (scripts/backup.sh). Fica dentro do
+         volume clickhouse-data, que o usuário 101 do ClickHouse pode escrever; o script copia o
+         backup para fora e apaga a cópia local. -->
+    <backups>
+        <allowed_path>/var/lib/clickhouse/backups/</allowed_path>
+    </backups>
+</clickhouse>

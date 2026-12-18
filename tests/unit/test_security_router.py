@@ -23,6 +23,8 @@ import yaml
 logging.disable(logging.CRITICAL)
 os.environ["SECURITY_POLICY_PATH"] = "/nao/existe.yaml"
 os.environ["MODEL_ACCESS_POLICY_PATH"] = "/nao/existe.yaml"
+# A IA Local roda em outra máquina: security.yaml deixa classifier.url vazio e vale LOCAL_AI_URL.
+os.environ["LOCAL_AI_URL"] = "http://gpu.corp.local:11434"
 
 
 def load(name, path):
@@ -226,7 +228,7 @@ def test_internal_goes_local_by_default():
 def test_restricted_blocked_even_on_local():
     for model in ("gemini", "local-ai"):
         data, exc = route(make_router(), model, user_msg("Minha API Key é sk-xxxxxxxx."))
-        assert exc is not None and exc.status_code == 403 and exc.detail["error"] == "SECURITY_POLICY_BLOCKED"
+        assert exc is not None and exc.status_code == 403 and exc.detail["code"] == "SECURITY_POLICY_BLOCKED" and "senha" in exc.detail["error"]
         assert data["model"] == model and meta(data)["classification"] == "RESTRICTED"
 
 
@@ -416,6 +418,33 @@ def test_semantic_reasons_not_recorded():
     reply = semantic_reply("CONFIDENTIAL", reasons=["Menciona a compra da Beta Logística por 40 milhões"])
     data, _ = route(make_router(semantic=FakeSemantic(reply)), "gemini", user_msg(SENSITIVE))
     assert "Beta Logística" not in repr(meta(data)) and "40 milhões" not in repr(meta(data))
+
+
+def test_classifier_url_falls_back_to_local_ai_url_env():
+    assert CONFIG.classifier.url == "http://gpu.corp.local:11434"
+    old = os.environ["LOCAL_AI_URL"]
+    try:
+        os.environ["LOCAL_AI_URL"] = "http://10.0.0.7:11434/"          # barra final é removida
+        assert sr.parse_security(yaml.safe_load(REAL_POLICY)).classifier.url == "http://10.0.0.7:11434"
+    finally:
+        os.environ["LOCAL_AI_URL"] = old
+
+
+def test_classifier_url_in_policy_wins_over_env():
+    policy = REAL_POLICY.replace('url: ""', "url: http://outra:11434")
+    assert sr.parse_security(yaml.safe_load(policy)).classifier.url == "http://outra:11434"
+
+
+def test_classifier_without_any_url_is_invalid():
+    old = os.environ.pop("LOCAL_AI_URL")
+    try:
+        sr.parse_security(yaml.safe_load(REAL_POLICY))
+    except sr.SecurityPolicyError as err:
+        assert "LOCAL_AI_URL" in str(err)
+    else:
+        raise AssertionError("aceitou classificador sem URL")
+    finally:
+        os.environ["LOCAL_AI_URL"] = old
 
 
 def test_semantic_disabled():

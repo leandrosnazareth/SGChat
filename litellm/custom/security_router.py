@@ -90,6 +90,24 @@ Responda apenas com JSON no formato pedido. externalAllowed é true somente para
 
 logger = logging.getLogger("corporate.security_router")
 
+_MESSAGES = None
+
+
+def _detail(code: str, **fields) -> dict:
+    """Detalhe do erro HTTP: texto amigável em "error" e o código estável em "code" (custom/user_messages.py).
+    Se o catálogo não puder ser carregado, o erro continua sendo devolvido, só com o código como texto."""
+    global _MESSAGES
+    try:
+        if _MESSAGES is None:
+            path = os.environ.get("MESSAGES_MODULE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "user_messages.py")
+            spec = importlib.util.spec_from_file_location("corporate_user_messages_for_security_router", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _MESSAGES = module
+        return _MESSAGES.error_detail(code, **fields)
+    except Exception:
+        return {"error": code, "code": code, **{k: v for k, v in fields.items() if v is not None}}
+
 
 class SecurityPolicyError(ValueError):
     """Política de segurança ausente ou estruturalmente inválida."""
@@ -651,7 +669,7 @@ class SecurityRouter(CustomLogger):
             "security_router: BLOQUEADO user=%s model=%s classification=%s reasons=%s",
             user or "-", model, classification, ",".join(reasons) or "-",
         )
-        raise HTTPException(status_code=403, detail={"error": BLOCKED, "classification": classification})
+        raise HTTPException(status_code=403, detail=_detail(BLOCKED, classification=classification))
 
 
 def redact_messages(data: dict, reasons: list) -> None:

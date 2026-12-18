@@ -37,8 +37,11 @@ run_test() {  # <arquivo>
         -v "$PWD/litellm/custom:/app/custom:ro" \
         -v "$PWD/litellm/policies:/app/policies:ro" \
         -v "$PWD/litellm/tools:/app/tools:ro" \
+        -v "$PWD/scripts/lib:/app/scriptlib:ro" \
+        -v "$PWD/scripts:/app/scripts-src:ro" \
         -v "$PWD/litellm/config.yaml:/app/config.yaml:ro" \
         -v "$PWD/audit-portal/policy:/app/audit-policy:ro" \
+        -v "$PWD/audit-portal/portal/policy.py:/app/audit-policy-module/policy.py:ro" \
         -v "$PWD/tests/unit:/app/tests:ro" \
         "$LITELLM_IMAGE" "/app/tests/$(basename "$file")" ;;
     audit-portal)

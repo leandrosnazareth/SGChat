@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Testes de fumaça do Security Router (spec content-security), contra o gateway real.
 # Cobre os testes 1, 2, 3, 5 e 10 do prompt.txt e o fail-closed. Para isso PARA e
-# RELIGA temporariamente o presidio-analyzer e a local-ai (restaurados ao fim, mesmo
-# em falha) e altera temporariamente litellm/policies/security.yaml.
+# RELIGA temporariamente o presidio-analyzer, simula a queda da IA Local (máquina da GPU) recriando
+# o gateway com LOCAL_AI_URL apontando para uma porta sem serviço (restaurados ao fim, mesmo em
+# falha) e altera temporariamente litellm/policies/security.yaml.
 # Só o caso PUBLIC chama o Gemini de verdade (1 requisição).
 # Uso: tests/smoke/security.sh
 set -uo pipefail
@@ -13,9 +14,11 @@ GW="http://127.0.0.1:${LITELLM_PORT:-4000}"
 POLICY=litellm/policies/security.yaml
 BACKUP="$(mktemp)"; cp -p "$POLICY" "$BACKUP"
 TMP="$(mktemp)"
+GPU_DOWN=0
 restore() {
   cp -p "$BACKUP" "$POLICY"; touch "$POLICY"
-  docker compose start presidio-analyzer local-ai >/dev/null 2>&1
+  docker compose start presidio-analyzer >/dev/null 2>&1
+  (( GPU_DOWN )) && gpu_restore
   rm -f "$BACKUP" "$TMP"
 }
 trap restore EXIT
@@ -24,14 +27,14 @@ PASS=0; FAIL=0
 ok()  { echo "  ✔ $*"; PASS=$((PASS + 1)); }
 bad() { echo "  ✘ $*"; FAIL=$((FAIL + 1)); }
 
-chat() { # <e-mail> <modelo> <json das mensagens> → "<http_code> <error.message|->"
+chat() { # <e-mail> <modelo> <json das mensagens> → "<http_code> <código estável do erro|mensagem|->" (provider_specific_fields.code)
   : > "$TMP"
   local code
   code=$(curl -s -m 150 -o "$TMP" -w '%{http_code}' "$GW/v1/chat/completions" \
     -H "Authorization: Bearer $LITELLM_PORTAL_KEY" -H 'Content-Type: application/json' \
     -H "x-litellm-end-user-id: $1" \
     -d "{\"model\":\"$2\",\"max_tokens\":20,\"messages\":$3}")
-  echo "$code $(python3 -c "import json;print(json.load(open('$TMP')).get('error',{}).get('message','-'))" 2>/dev/null || echo -)"
+  echo "$code $(python3 -c "import json;e=json.load(open('$TMP')).get('error',{});print((e.get('provider_specific_fields') or {}).get('code') or e.get('message','-'))" 2>/dev/null || echo -)"
 }
 msg() { python3 -c 'import json,sys;print(json.dumps([{"role":"user","content":sys.argv[1]}]))' "$1"; }
 record() { # <e-mail> [status] → "model_group|classification|routing_reason|requested|effective|external_allowed|reasons"
@@ -58,6 +61,10 @@ wait_healthy() { # <serviço>
   done
   return 1
 }
+# A IA Local roda em outra máquina: a queda dela é simulada recriando o gateway com LOCAL_AI_URL
+# apontando para uma porta sem serviço (a variável do shell sobrepõe o .env no Compose).
+gpu_down() { GPU_DOWN=1; LOCAL_AI_URL=http://127.0.0.1:9 docker compose up -d --no-deps litellm >/dev/null 2>&1; wait_healthy litellm; }
+gpu_restore() { docker compose up -d --no-deps litellm >/dev/null 2>&1; GPU_DOWN=0; wait_healthy litellm; }
 
 echo "== Teste 1 — conteúdo PUBLIC pode sair (1 chamada real ao gemini)"
 U="$RUN-t1@smoke.local"
@@ -112,7 +119,7 @@ r=$(record "$U"); expect_record "registro" "local-ai|CONFIDENTIAL|SECURITY_POLIC
 cp -p "$BACKUP" "$POLICY"; touch "$POLICY"
 
 echo "== Teste 10 — IA Local desligada não libera a nuvem"
-docker compose stop local-ai >/dev/null 2>&1
+gpu_down || bad "gateway não ficou saudável com a IA Local simulada fora"
 U="$RUN-t10@smoke.local"
 read -r code m <<<"$(chat "$U" gemini "$(msg 'Analise o contrato confidencial do cliente XPTO.')")"
 [[ "$code" != 200 && "$code" != 000 ]] && ok "conteúdo confidencial com IA Local fora → erro HTTP $code" || bad "esperado erro, obtido $code"
@@ -120,8 +127,7 @@ sleep 12
 external=$(docker compose exec -T postgres psql -U postgres -d litellm -tA -c \
   "select count(*) from \"LiteLLM_SpendLogs\" where end_user='$U' and model_group='gemini' and status='success'")
 [[ "$external" == 0 ]] && ok "nenhuma chamada bem-sucedida ao gemini para esse usuário" || bad "$external chamada(s) ao gemini!"
-docker compose start local-ai >/dev/null 2>&1
-wait_healthy local-ai && ok "local-ai religada (healthy)" || bad "local-ai não voltou"
+gpu_restore && ok "gateway restaurado com a IA Local real (healthy)" || bad "gateway não voltou"
 
 echo "== Política restaurada"
 git diff --quiet -- "$POLICY" && ok "security.yaml igual ao versionado" || bad "security.yaml diferente do versionado"

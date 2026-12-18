@@ -34,7 +34,7 @@ chat() { # <e-mail> <modelo> → "<http_code> <error.message|->"
     -H "Authorization: Bearer $LITELLM_PORTAL_KEY" -H 'Content-Type: application/json' \
     -H "x-litellm-end-user-id: $1" \
     -d "{\"model\":\"$2\",\"max_tokens\":20,\"messages\":[{\"role\":\"user\",\"content\":\"diga ok\"}]}")
-  echo "$code $(python3 -c "import json;print(json.load(open('$TMP')).get('error',{}).get('message','-'))" 2>/dev/null || echo -)"
+  echo "$code $(python3 -c "import json;e=json.load(open('$TMP')).get('error',{});print((e.get('provider_specific_fields') or {}).get('code') or e.get('message','-'))" 2>/dev/null || echo -)"
 }
 routing() { # <e-mail> → "model_group|routing_reason|requested|effective|quota_rule" do último registro (aguarda gravação)
   local row=""

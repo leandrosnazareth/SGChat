@@ -201,13 +201,36 @@ def test_rule_action_block():
                      db=FakeDb(tokens=1000))
     data, exc = pre_call(hook, "gemini")
     assert exc is not None and exc.status_code == 429
-    assert exc.detail["error"] == "TOKEN_QUOTA_EXCEEDED" and data["model"] == "gemini"
+    assert exc.detail["code"] == "TOKEN_QUOTA_EXCEEDED" and "gemini" in exc.detail["error"] and data["model"] == "gemini"
 
 
 def test_zero_limit_is_exhausted():
     hook = make_hook(quotas=QUOTAS.replace("max_tokens: 1000", "max_tokens: 0"), db=FakeDb(tokens=0))
     data, _ = pre_call(hook, "gemini")
     assert data["model"] == "local-ai"
+
+
+def test_user_override_raises_the_limit_above_the_general_rule():
+    # Regra geral: 1000 tokens/mês. Bruno tem override de 5000: com 1500 usados, ele passa e os demais caem para a IA Local.
+    quotas = QUOTAS + "  - {name: bruno-mais, applies_to: \"user:bruno@corp.local\", models: [gemini], period: monthly, max_tokens: 5000, mode: override}\n"
+    hook = make_hook(quotas=quotas, db=FakeDb(tokens=1500, cost=0.0))
+    data, exc = pre_call(hook, "gemini", user="ana@corp.local")
+    assert exc is None and data["model"] == "local-ai" and meta(data)["quota_rule"] == "externo-por-usuario"
+    hook = make_hook(quotas=quotas, db=FakeDb(tokens=1500, cost=0.0), access=ACCESS.replace("FINANCE: {models: [local-ai]}", "FINANCE: {models: [local-ai, gemini]}"))
+    data, exc = pre_call(hook, "gemini", user="bruno@corp.local")
+    assert exc is None and data["model"] == "gemini" and meta(data)["routing_reason"] == "DIRECT"
+    hook = make_hook(quotas=quotas, db=FakeDb(tokens=5000, cost=0.0), access=ACCESS.replace("FINANCE: {models: [local-ai]}", "FINANCE: {models: [local-ai, gemini]}"))
+    data, exc = pre_call(hook, "gemini", user="bruno@corp.local")
+    assert data["model"] == "local-ai" and meta(data)["quota_rule"] == "bruno-mais"           # o override também esgota
+
+
+def test_user_override_can_lower_the_limit_and_drops_the_general_cost_limit():
+    # "O usuário X tem 100 tokens": a regra do usuário substitui a geral inteira (inclusive o limite em US$).
+    quotas = QUOTAS + "  - {name: x-100, applies_to: \"user:ana@corp.local\", models: [gemini], period: monthly, max_tokens: 100, mode: override}\n"
+    data, _ = pre_call(make_hook(quotas=quotas, db=FakeDb(tokens=100, cost=0.0)), "gemini", user="ana@corp.local")
+    assert data["model"] == "local-ai" and meta(data)["quota_rule"] == "x-100"
+    data, _ = pre_call(make_hook(quotas=quotas, db=FakeDb(tokens=50, cost=50.0)), "gemini", user="ana@corp.local")
+    assert data["model"] == "gemini"                              # US$ 50 > US$ 1 da regra geral, mas ela foi substituída
 
 
 def test_fallback_not_allowed_blocks():
